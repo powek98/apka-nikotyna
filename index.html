@@ -1,0 +1,792 @@
+<!DOCTYPE html>
+<html lang="pl" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <!-- Optymalizacja pod iPhone Safari i obsługę safe-area (Dynamic Island / pasek home) -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+
+    <!-- Meta tagi PWA dla iOS -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Nikotyna">
+    <meta name="theme-color" content="#000000">
+
+    <title>Spray Nikotynowy — Licznik Dawek</title>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Display"', '"SF Pro Text"', 'Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        ios: {
+                            bg: '#000000',
+                            card: '#1C1C1E',
+                            elevated: '#2C2C2E',
+                            border: '#38383A',
+                            muted: '#8E8E93',
+                            amber: '#FF9F0A',
+                            green: '#30D158',
+                            gold: '#FFD60A',
+                            red: '#FF453A',
+                        }
+                    },
+                    borderRadius: {
+                        'ios': '20px',
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        html, body {
+            background-color: #000000;
+            color: #FFFFFF;
+            touch-action: manipulation;
+            -webkit-tap-highlight-color: transparent;
+            -webkit-font-smoothing: antialiased;
+            overscroll-behavior-y: none;
+            overflow-x: hidden;
+        }
+
+        .safe-top {
+            padding-top: max(0.85rem, env(safe-area-inset-top));
+        }
+        .safe-bottom {
+            padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+        }
+
+        .progress-ring-circle {
+            transition: stroke-dashoffset 0.55s cubic-bezier(0.4, 0, 0.2, 1), stroke 0.45s ease;
+            transform: rotate(-90deg);
+            transform-origin: 50% 50%;
+        }
+
+        .tabular-nums {
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* Subtelna animacja potwierdzenia przy zapisie dawki */
+        @keyframes pulseConfirm {
+            0% { transform: scale(1); }
+            45% { transform: scale(0.96); }
+            100% { transform: scale(1); }
+        }
+        .animate-confirm {
+            animation: pulseConfirm 0.28s ease-out;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-ios-green/30">
+
+    <!-- Główny kontener aplikacji -->
+    <div class="w-full max-w-md mx-auto flex flex-col flex-1 px-4 safe-top safe-bottom space-y-4">
+
+        <!-- Nagłówek -->
+        <header class="flex items-center justify-between pt-1">
+            <div>
+                <h1 class="text-lg font-semibold tracking-tight text-white">Spray Nikotynowy</h1>
+                <p class="text-xs text-ios-muted">Cel bazowy: 1h &bull; Idealny: 3h</p>
+            </div>
+            <!-- Przycisk szybkiego cofnięcia ostatniej dawki -->
+            <button id="btn-undo-dose" type="button"
+                class="hidden items-center gap-1.5 px-3 py-1.5 rounded-full bg-ios-card border border-ios-border/70 text-xs font-medium text-ios-muted hover:text-white active:scale-95 transition">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3" />
+                </svg>
+                <span>Cofnij ostatnią</span>
+            </button>
+        </header>
+
+        <!-- Sekcja główna: Pierścień postępu + zegar HH:MM:SS -->
+        <section class="flex flex-col items-center justify-center pt-1">
+            <!-- Status nad zegarem -->
+            <div id="status-pill"
+                class="mb-3 px-3.5 py-1 rounded-full text-xs font-semibold tracking-wide bg-ios-card border border-ios-border/60 text-ios-muted transition-colors duration-300 text-center">
+                Gotowy do startu
+            </div>
+
+            <!-- Pierścień SVG -->
+            <div class="relative w-60 h-60 sm:w-64 sm:h-64 flex items-center justify-center">
+                <!-- Delikatna poświata w tle -->
+                <div id="status-glow" class="absolute inset-5 rounded-full blur-3xl opacity-20 transition-colors duration-500 bg-ios-muted"></div>
+
+                <svg class="w-full h-full relative z-10" viewBox="0 0 240 240">
+                    <defs>
+                        <!-- Gradient złoto-zielony dla celu 3h+ -->
+                        <linearGradient id="goldGreenGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" stop-color="#FFD60A" />
+                            <stop offset="100%" stop-color="#30D158" />
+                        </linearGradient>
+                    </defs>
+                    <!-- Tło pierścienia -->
+                    <circle cx="120" cy="120" r="106" fill="none" stroke="#1C1C1E" stroke-width="13" />
+                    <!-- Aktywny pierścień postępu -->
+                    <circle id="progress-ring" class="progress-ring-circle"
+                        cx="120" cy="120" r="106" fill="none"
+                        stroke="#38383A" stroke-width="13" stroke-linecap="round"
+                        stroke-dasharray="666.017" stroke-dashoffset="666.017" />
+                </svg>
+
+                <!-- Środek pierścienia: Główny zegar HH:MM:SS i odliczanie do progu -->
+                <div class="absolute inset-0 z-20 flex flex-col items-center justify-center text-center px-5">
+                    <span class="text-[11px] uppercase tracking-wider font-medium text-ios-muted mb-1">
+                        Czas bez dawki
+                    </span>
+                    <div id="main-timer" class="text-4xl sm:text-[42px] font-bold tracking-tight tabular-nums text-white leading-none">
+                        00:00:00
+                    </div>
+                    <p id="sub-timer" class="text-xs font-medium text-ios-muted mt-2.5 leading-snug max-w-[175px]">
+                        Brak zapisanych dawek
+                    </p>
+                </div>
+            </div>
+
+            <!-- Kompaktowy pasek postępu 0 -> 1h -> 3h -->
+            <div class="w-full mt-4 bg-ios-card rounded-ios p-3.5 border border-ios-border/50">
+                <div class="flex items-center justify-between text-[11px] font-medium text-ios-muted mb-2">
+                    <span>Start</span>
+                    <span id="marker-1h" class="transition-colors">1h (Minimum)</span>
+                    <span id="marker-3h" class="transition-colors">3h (Idealny)</span>
+                </div>
+                <div class="relative w-full h-2.5 bg-black rounded-full overflow-hidden border border-ios-border/40">
+                    <!-- Znacznik 1h (33.33% z 3h) -->
+                    <div class="absolute top-0 bottom-0 left-1/3 w-0.5 bg-white/30 z-10"></div>
+                    <!-- Wypełnienie paska -->
+                    <div id="linear-progress" class="h-full rounded-full transition-all duration-500 bg-ios-amber" style="width: 0%;"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Karta z dynamicznym komunikatem motywacyjnym -->
+        <section class="w-full bg-ios-card rounded-ios p-4 border border-ios-border/60 shadow-sm">
+            <div class="flex items-start gap-3">
+                <div id="motivation-icon-wrap" class="w-9 h-9 rounded-full bg-ios-elevated flex items-center justify-center shrink-0 text-base">
+                    💬
+                </div>
+                <p id="motivation-text" class="text-sm text-white/95 font-medium leading-relaxed">
+                    Zapisz pierwszą dawkę, żeby uruchomić licznik. Cel bazowy: 1h, cel idealny: 3h.
+                </p>
+            </div>
+        </section>
+
+        <!-- Główny przycisk akcji pod kciuk -->
+        <section class="w-full">
+            <button id="btn-log-dose" type="button"
+                class="w-full py-4 px-5 rounded-ios font-semibold text-base tracking-tight text-white bg-ios-green hover:brightness-105 active:scale-[0.98] transition-all shadow-lg shadow-emerald-950/40 flex items-center justify-center gap-2.5">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                </svg>
+                <span>Wziąłem dawkę (Psiknięcie)</span>
+            </button>
+        </section>
+
+        <!-- Kompaktowy panel statystyk (3 kafle w jednym rzędzie) -->
+        <section class="grid grid-cols-3 gap-2.5">
+            <div class="bg-ios-card rounded-ios p-3.5 border border-ios-border/50 text-center">
+                <p class="text-[11px] font-medium text-ios-muted">Dzisiaj</p>
+                <p id="stat-today" class="text-xl font-bold text-white tabular-nums mt-0.5">0</p>
+            </div>
+            <div class="bg-ios-card rounded-ios p-3.5 border border-ios-border/50 text-center">
+                <p class="text-[11px] font-medium text-ios-muted">Średnia</p>
+                <p id="stat-avg" class="text-xl font-bold text-white tabular-nums mt-0.5">—</p>
+            </div>
+            <div class="bg-ios-card rounded-ios p-3.5 border border-ios-border/50 text-center">
+                <p class="text-[11px] font-medium text-ios-muted">Rekord</p>
+                <p id="stat-record" class="text-xl font-bold text-ios-gold tabular-nums mt-0.5">—</p>
+            </div>
+        </section>
+
+        <!-- Dzisiejsza historia dawek + zarządzanie danymi -->
+        <section class="w-full bg-ios-card rounded-ios border border-ios-border/50 overflow-hidden">
+            <button id="btn-toggle-history" type="button"
+                class="w-full flex items-center justify-between px-4 py-3.5 text-sm font-medium text-white hover:bg-ios-elevated/40 transition">
+                <span class="flex items-center gap-2">
+                    <span>Dzisiejsza historia</span>
+                    <span id="history-count-badge" class="text-xs px-2 py-0.5 rounded-full bg-ios-elevated text-ios-muted tabular-nums">0</span>
+                </span>
+                <svg id="history-chevron" class="w-4 h-4 text-ios-muted transition-transform duration-200" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
+                </svg>
+            </button>
+
+            <div id="history-panel" class="hidden border-t border-ios-border/50">
+                <ul id="history-list" class="divide-y divide-ios-border/40 max-h-60 overflow-y-auto text-sm">
+                    <!-- Wypełniane dynamicznie -->
+                </ul>
+
+                <!-- Stopka historii: Wyczyść dane -->
+                <div class="p-3 bg-black/30 border-t border-ios-border/40 flex items-center justify-between">
+                    <span class="text-[11px] text-ios-muted">Dane zapisywane lokalnie w Safari</span>
+                    <button id="btn-open-clear-modal" type="button"
+                        class="text-xs font-medium text-ios-red hover:underline px-2 py-1">
+                        Wyczyść dane
+                    </button>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- MODAL iOS 1: Inteligentna blokada przed upływem 60 minut            -->
+    <!-- =================================================================== -->
+    <div id="modal-early" class="fixed inset-0 z-50 hidden items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+        <div class="w-full max-w-sm bg-ios-card border border-ios-border rounded-[24px] p-5 shadow-2xl space-y-4">
+            <div class="text-center space-y-2 pt-1">
+                <div class="w-12 h-12 rounded-full bg-ios-amber/15 text-ios-amber flex items-center justify-center mx-auto">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                </div>
+                <h2 class="text-lg font-bold text-white">Jeszcze nie minęła godzina</h2>
+                <p id="early-modal-message" class="text-sm text-ios-muted leading-relaxed">
+                    Minęło dopiero 0 min. Brakuje tylko 60 min do pełnej godziny. Wytrzymasz jeszcze chwilę?
+                </p>
+            </div>
+
+            <div class="flex flex-col gap-2.5 pt-2">
+                <!-- Duży wyraźny przycisk zachęcający do wytrzymania -->
+                <button id="btn-early-wait" type="button"
+                    class="w-full py-4 rounded-2xl font-semibold text-base bg-ios-green text-black active:scale-[0.98] transition shadow-md">
+                    Wytrzymam jeszcze!
+                </button>
+                <!-- Dyskretny przycisk zapisu mimo to -->
+                <button id="btn-early-force" type="button"
+                    class="w-full py-3 rounded-2xl font-medium text-xs text-ios-muted hover:text-white bg-ios-elevated/60 active:scale-[0.98] transition">
+                    Zapisz dawkę mimo to
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- MODAL iOS 2: Potwierdzenie wyczyszczenia danych                     -->
+    <!-- =================================================================== -->
+    <div id="modal-clear" class="fixed inset-0 z-50 hidden items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+        <div class="w-full max-w-sm bg-ios-card border border-ios-border rounded-[24px] p-5 shadow-2xl space-y-4">
+            <div class="text-center space-y-1.5">
+                <h2 class="text-base font-bold text-white">Wyczyścić całą historię?</h2>
+                <p class="text-sm text-ios-muted">
+                    Usunie to wszystkie zapisane dawki oraz Twój dotychczasowy rekord. Tej operacji nie można cofnąć.
+                </p>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5 pt-1">
+                <button id="btn-clear-cancel" type="button"
+                    class="py-3 rounded-xl font-semibold text-sm bg-ios-elevated text-white active:scale-95 transition">
+                    Anuluj
+                </button>
+                <button id="btn-clear-confirm" type="button"
+                    class="py-3 rounded-xl font-semibold text-sm bg-ios-red text-white active:scale-95 transition">
+                    Usuń wszystko
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Subtelny Toast (powiadomienie u góry ekranu) -->
+    <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-opacity duration-300 safe-top">
+        <div id="toast-text" class="px-4 py-2 rounded-full bg-ios-elevated/95 border border-ios-border text-xs font-semibold text-white shadow-xl backdrop-blur-md whitespace-nowrap">
+            Zapisano
+        </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- LOGIKA APLIKACJI (Vanilla JS, 100% oparta o Date.now())             -->
+    <!-- =================================================================== -->
+    <script>
+        (function () {
+            'use strict';
+
+            // Stałe czasowe
+            const MIN_GOAL_MIN = 60;                     // Cel minimalny: 60 min (1h)
+            const IDEAL_GOAL_MIN = 180;                  // Cel idealny: 180 min (3h)
+            const MIN_GOAL_MS = MIN_GOAL_MIN * 60 * 1000;
+            const IDEAL_GOAL_MS = IDEAL_GOAL_MIN * 60 * 1000;
+
+            // Klucz localStorage
+            const STORAGE_KEY = 'nicotine_spray_timestamps_v2';
+
+            // Stałe dla pierścienia SVG (r = 106)
+            const RING_RADIUS = 106;
+            const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+            // Stan
+            let doses = []; // Tablica timestampów (ms), posortowana rosnąco
+            let isHistoryOpen = false;
+            let toastTimer = null;
+
+            // Referencje DOM
+            const elStatusPill = document.getElementById('status-pill');
+            const elStatusGlow = document.getElementById('status-glow');
+            const elProgressRing = document.getElementById('progress-ring');
+            const elMainTimer = document.getElementById('main-timer');
+            const elSubTimer = document.getElementById('sub-timer');
+            const elLinearProgress = document.getElementById('linear-progress');
+            const elMarker1h = document.getElementById('marker-1h');
+            const elMarker3h = document.getElementById('marker-3h');
+            const elMotivationText = document.getElementById('motivation-text');
+            const elMotivationIcon = document.getElementById('motivation-icon-wrap');
+
+            const elBtnLogDose = document.getElementById('btn-log-dose');
+            const elBtnUndoDose = document.getElementById('btn-undo-dose');
+
+            const elStatToday = document.getElementById('stat-today');
+            const elStatAvg = document.getElementById('stat-avg');
+            const elStatRecord = document.getElementById('stat-record');
+
+            const elBtnToggleHistory = document.getElementById('btn-toggle-history');
+            const elHistoryCountBadge = document.getElementById('history-count-badge');
+            const elHistoryChevron = document.getElementById('history-chevron');
+            const elHistoryPanel = document.getElementById('history-panel');
+            const elHistoryList = document.getElementById('history-list');
+
+            // Modale
+            const elModalEarly = document.getElementById('modal-early');
+            const elEarlyModalMsg = document.getElementById('early-modal-message');
+            const elBtnEarlyWait = document.getElementById('btn-early-wait');
+            const elBtnEarlyForce = document.getElementById('btn-early-force');
+
+            const elModalClear = document.getElementById('modal-clear');
+            const elBtnOpenClearModal = document.getElementById('btn-open-clear-modal');
+            const elBtnClearCancel = document.getElementById('btn-clear-cancel');
+            const elBtnClearConfirm = document.getElementById('btn-clear-confirm');
+
+            const elToast = document.getElementById('toast');
+            const elToastText = document.getElementById('toast-text');
+
+            // ===============================================================
+            // PAMIĘĆ LOKALNA (localStorage)
+            // ===============================================================
+            function loadDoses() {
+                try {
+                    const raw = localStorage.getItem(STORAGE_KEY);
+                    if (raw) {
+                        const parsed = JSON.parse(raw);
+                        if (Array.isArray(parsed)) {
+                            doses = parsed
+                                .filter(t => typeof t === 'number' && !isNaN(t))
+                                .sort((a, b) => a - b);
+                        }
+                    }
+                } catch (err) {
+                    console.error('Błąd odczytu localStorage:', err);
+                    doses = [];
+                }
+            }
+
+            function saveDoses() {
+                try {
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify(doses));
+                } catch (err) {
+                    console.error('Błąd zapisu localStorage:', err);
+                }
+            }
+
+            // ===============================================================
+            // FORMATOWANIE CZASU
+            // ===============================================================
+            function formatHHMMSS(ms) {
+                const totalSec = Math.max(0, Math.floor(ms / 1000));
+                const h = Math.floor(totalSec / 3600);
+                const m = Math.floor((totalSec % 3600) / 60);
+                const s = totalSec % 60;
+                return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+            }
+
+            function formatShortDuration(ms) {
+                const totalMin = Math.floor(ms / 60000);
+                if (totalMin < 1) return '< 1 min';
+                const h = Math.floor(totalMin / 60);
+                const m = totalMin % 60;
+                if (h === 0) return `${m} min`;
+                if (m === 0) return `${h}h`;
+                return `${h}h ${m}m`;
+            }
+
+            function formatClockTime(ts) {
+                return new Date(ts).toLocaleTimeString('pl-PL', {
+                    hour: '2-digit',
+                    minute: '2-digit'
+                });
+            }
+
+            function isSameDay(ts1, ts2) {
+                const d1 = new Date(ts1);
+                const d2 = new Date(ts2);
+                return d1.getFullYear() === d2.getFullYear() &&
+                       d1.getMonth() === d2.getMonth() &&
+                       d1.getDate() === d2.getDate();
+            }
+
+            function showToast(text) {
+                elToastText.textContent = text;
+                elToast.classList.remove('opacity-0');
+                elToast.classList.add('opacity-100');
+                if (toastTimer) clearTimeout(toastTimer);
+                toastTimer = setTimeout(() => {
+                    elToast.classList.remove('opacity-100');
+                    elToast.classList.add('opacity-0');
+                }, 2300);
+            }
+
+            // ===============================================================
+            // DYNAMICZNE KOMUNIKATY MOTYWACYJNE
+            // ===============================================================
+            function getMotivationData(elapsedMinutes) {
+                if (elapsedMinutes === null) {
+                    return {
+                        icon: '🎯',
+                        text: 'Zapisz pierwszą dawkę, żeby uruchomić licznik. Cel bazowy: 1h, cel idealny: 3h.'
+                    };
+                }
+
+                // Przed 60 min (zmiana co 10 minut)
+                if (elapsedMinutes < 10) {
+                    return { icon: '🧘', text: 'Świeżo po dawce. Głowa spokojna, startujemy nową godzinę.' };
+                }
+                if (elapsedMinutes < 20) {
+                    return { icon: '👌', text: '10 minut za Tobą. Na luzie, zajmij czymś ręce i głowę.' };
+                }
+                if (elapsedMinutes < 30) {
+                    return { icon: '💪', text: '20 minut pękło. Pierwsza ochota zaraz minie — dasz radę.' };
+                }
+                if (elapsedMinutes < 40) {
+                    return { icon: '⏳', text: 'Pół godziny! Połowa drogi do minimum za Tobą. Wytrzymasz.' };
+                }
+                if (elapsedMinutes < 50) {
+                    return { icon: '🔥', text: '40 minut na liczniku. Zostało już niecałe 20 minut, trzymaj fason!' };
+                }
+                if (elapsedMinutes < 60) {
+                    return { icon: '🏁', text: 'Ostatnia prosta! Jeszcze tylko kilka minut do pełnej godziny, nie odpuszczaj teraz.' };
+                }
+
+                // Po 60 min (zmiana co 20-30 minut, droga do 3h+)
+                if (elapsedMinutes < 80) {
+                    return { icon: '✅', text: 'Super, udało się! Godzina zaliczona. Trzymaj dalej, będzie tylko lepiej.' };
+                }
+                if (elapsedMinutes < 100) {
+                    return { icon: '📈', text: 'Ponad 1h 20m! Każda kolejna minuta to czysty zysk. Oby tak dalej!' };
+                }
+                if (elapsedMinutes < 120) {
+                    return { icon: '🚀', text: 'Zbliżasz się do 2 godzin! Głowa już odpuszcza, idzie świetnie.' };
+                }
+                if (elapsedMinutes < 150) {
+                    return { icon: '⚡', text: '2 godziny bez sprayu! Mocny wynik. Cel idealny (3h) jest coraz bliżej.' };
+                }
+                if (elapsedMinutes < 180) {
+                    return { icon: '🎯', text: 'Ponad 2,5 godziny! Końcówka do wymarzonych 3h — dasz radę to dowieźć!' };
+                }
+                if (elapsedMinutes < 240) {
+                    return { icon: '🏆', text: '3 GODZINY! Cel idealny rozbity. Pełny szacun — ciągnij ten wynik ile możesz!' };
+                }
+                return { icon: '👑', text: 'Ponad 4 godziny! To już poziom mistrzowski. Ty tu rządzisz, nie nikotyna.' };
+            }
+
+            // ===============================================================
+            // AKTUALIZACJA CAŁEGO INTERFEJSU
+            // ===============================================================
+            function updateUI() {
+                const now = Date.now();
+                const lastDose = doses.length > 0 ? doses[doses.length - 1] : null;
+                const todayDoses = doses.filter(ts => isSameDay(ts, now));
+
+                // Widoczność przycisku "Cofnij ostatnią"
+                if (lastDose) {
+                    elBtnUndoDose.classList.remove('hidden');
+                    elBtnUndoDose.classList.add('flex');
+                } else {
+                    elBtnUndoDose.classList.add('hidden');
+                    elBtnUndoDose.classList.remove('flex');
+                }
+
+                // 1. Zegar główny, pierścień, pasek 1h/3h oraz komunikaty
+                if (!lastDose) {
+                    elMainTimer.textContent = '00:00:00';
+                    elSubTimer.textContent = 'Zapisz pierwszą dawkę';
+                    elStatusPill.textContent = 'Gotowy do startu';
+                    elStatusPill.className = 'mb-3 px-3.5 py-1 rounded-full text-xs font-semibold tracking-wide bg-ios-card border border-ios-border/60 text-ios-muted text-center';
+                    elStatusGlow.className = 'absolute inset-5 rounded-full blur-3xl opacity-15 transition-colors duration-500 bg-ios-muted';
+
+                    elProgressRing.style.stroke = '#38383A';
+                    elProgressRing.style.strokeDashoffset = String(RING_CIRCUMFERENCE);
+                    elLinearProgress.style.width = '0%';
+                    elLinearProgress.className = 'h-full rounded-full transition-all duration-500 bg-ios-amber';
+
+                    elMarker1h.className = 'transition-colors text-ios-muted';
+                    elMarker3h.className = 'transition-colors text-ios-muted';
+
+                    const mot = getMotivationData(null);
+                    elMotivationIcon.textContent = mot.icon;
+                    elMotivationText.textContent = mot.text;
+                } else {
+                    const elapsedMs = Math.max(0, now - lastDose);
+                    const elapsedMin = Math.floor(elapsedMs / 60000);
+
+                    elMainTimer.textContent = formatHHMMSS(elapsedMs);
+
+                    // Pasek liniowy 0 -> 3h (180 min)
+                    const linearPct = Math.min(100, (elapsedMs / IDEAL_GOAL_MS) * 100);
+                    elLinearProgress.style.width = `${linearPct}%`;
+
+                    // Komunikat motywacyjny
+                    const mot = getMotivationData(elapsedMin);
+                    elMotivationIcon.textContent = mot.icon;
+                    elMotivationText.textContent = mot.text;
+
+                    if (elapsedMs < MIN_GOAL_MS) {
+                        // STREFA 1: 0 - 60 min (bursztynowy/pomarańczowy)
+                        const remainingMin = Math.max(1, Math.ceil((MIN_GOAL_MS - elapsedMs) / 60000));
+                        const ringProgress = elapsedMs / MIN_GOAL_MS;
+
+                        elStatusPill.textContent = 'Strefa czekania • Cel: 1h';
+                        elStatusPill.className = 'mb-3 px-3.5 py-1 rounded-full text-xs font-semibold tracking-wide bg-ios-amber/15 border border-ios-amber/30 text-ios-amber text-center';
+                        elStatusGlow.className = 'absolute inset-5 rounded-full blur-3xl opacity-20 transition-colors duration-500 bg-ios-amber';
+
+                        elProgressRing.style.stroke = '#FF9F0A';
+                        elProgressRing.style.strokeDashoffset = String(RING_CIRCUMFERENCE * (1 - ringProgress));
+
+                        elSubTimer.textContent = `Do minimum (1h) zostało: ${remainingMin} min`;
+                        elSubTimer.className = 'text-xs font-medium text-ios-amber mt-2.5 leading-snug max-w-[180px]';
+
+                        elLinearProgress.className = 'h-full rounded-full transition-all duration-500 bg-ios-amber';
+                        elMarker1h.className = 'transition-colors text-ios-muted';
+                        elMarker3h.className = 'transition-colors text-ios-muted';
+                    } else if (elapsedMs < IDEAL_GOAL_MS) {
+                        // STREFA 2: 60 - 180 min (soczysty zielony #30D158)
+                        const remainingTo3hMs = IDEAL_GOAL_MS - elapsedMs;
+                        const stage2Progress = (elapsedMs - MIN_GOAL_MS) / (IDEAL_GOAL_MS - MIN_GOAL_MS);
+
+                        elStatusPill.textContent = 'Minimum zaliczone! Lecisz po 3h';
+                        elStatusPill.className = 'mb-3 px-3.5 py-1 rounded-full text-xs font-semibold tracking-wide bg-ios-green/15 border border-ios-green/35 text-ios-green text-center';
+                        elStatusGlow.className = 'absolute inset-5 rounded-full blur-3xl opacity-20 transition-colors duration-500 bg-ios-green';
+
+                        elProgressRing.style.stroke = '#30D158';
+                        elProgressRing.style.strokeDashoffset = String(RING_CIRCUMFERENCE * (1 - stage2Progress));
+
+                        elSubTimer.textContent = `Do celu idealnego (3h): ${formatShortDuration(remainingTo3hMs)}`;
+                        elSubTimer.className = 'text-xs font-medium text-ios-green mt-2.5 leading-snug max-w-[185px]';
+
+                        elLinearProgress.className = 'h-full rounded-full transition-all duration-500 bg-ios-green';
+                        elMarker1h.className = 'transition-colors text-ios-green font-semibold';
+                        elMarker3h.className = 'transition-colors text-ios-muted';
+                    } else {
+                        // STREFA 3: 180+ min (złoto-zielony #FFD60A / #30D158)
+                        elStatusPill.textContent = 'CEL IDEALNY 3H OSIĄGNIĘTY!';
+                        elStatusPill.className = 'mb-3 px-3.5 py-1 rounded-full text-xs font-bold tracking-wide bg-ios-gold/20 border border-ios-gold/50 text-ios-gold text-center';
+                        elStatusGlow.className = 'absolute inset-5 rounded-full blur-3xl opacity-25 transition-colors duration-500 bg-ios-gold';
+
+                        elProgressRing.style.stroke = 'url(#goldGreenGrad)';
+                        elProgressRing.style.strokeDashoffset = '0';
+
+                        elSubTimer.textContent = 'Poziom mistrzowski! Trzymaj wynik';
+                        elSubTimer.className = 'text-xs font-semibold text-ios-gold mt-2.5 leading-snug max-w-[185px]';
+
+                        elLinearProgress.className = 'h-full rounded-full transition-all duration-500 bg-gradient-to-r from-ios-green to-ios-gold';
+                        elMarker1h.className = 'transition-colors text-ios-green font-semibold';
+                        elMarker3h.className = 'transition-colors text-ios-gold font-bold';
+                    }
+                }
+
+                // 2. Statystyki (Dzisiaj, Średnia, Rekord)
+                elStatToday.textContent = String(todayDoses.length);
+                elHistoryCountBadge.textContent = String(todayDoses.length);
+
+                // Średni odstęp z dzisiaj
+                if (todayDoses.length >= 2) {
+                    let sumDiff = 0;
+                    for (let i = 1; i < todayDoses.length; i++) {
+                        sumDiff += (todayDoses[i] - todayDoses[i - 1]);
+                    }
+                    elStatAvg.textContent = formatShortDuration(sumDiff / (todayDoses.length - 1));
+                } else {
+                    elStatAvg.textContent = '—';
+                }
+
+                // Rekord (najdłuższy odstęp historyczny lub bieżący trwający)
+                let maxIntervalMs = 0;
+                for (let i = 1; i < doses.length; i++) {
+                    const diff = doses[i] - doses[i - 1];
+                    if (diff > maxIntervalMs) maxIntervalMs = diff;
+                }
+                if (lastDose) {
+                    const currentElapsed = Math.max(0, now - lastDose);
+                    if (currentElapsed > maxIntervalMs) maxIntervalMs = currentElapsed;
+                }
+                elStatRecord.textContent = maxIntervalMs >= 60000 ? formatShortDuration(maxIntervalMs) : '—';
+
+                // 3. Lista dzisiejszej historii
+                renderHistory(todayDoses);
+            }
+
+            function renderHistory(todayDoses) {
+                elHistoryList.innerHTML = '';
+
+                if (todayDoses.length === 0) {
+                    const li = document.createElement('li');
+                    li.className = 'px-4 py-5 text-center text-xs text-ios-muted';
+                    li.textContent = 'Brak zapisanych dawek dzisiaj.';
+                    elHistoryList.appendChild(li);
+                    return;
+                }
+
+                for (let i = todayDoses.length - 1; i >= 0; i--) {
+                    const ts = todayDoses[i];
+                    const prevTs = i > 0 ? todayDoses[i - 1] : null;
+
+                    const li = document.createElement('li');
+                    li.className = 'px-4 py-3 flex items-center justify-between';
+
+                    const left = document.createElement('div');
+                    left.className = 'flex items-center gap-3';
+
+                    const num = document.createElement('span');
+                    num.className = 'text-xs font-medium text-ios-muted w-6 tabular-nums';
+                    num.textContent = `#${i + 1}`;
+
+                    const time = document.createElement('span');
+                    time.className = 'font-semibold text-white tabular-nums';
+                    time.textContent = formatClockTime(ts);
+
+                    left.appendChild(num);
+                    left.appendChild(time);
+                    li.appendChild(left);
+
+                    const badge = document.createElement('span');
+                    if (prevTs !== null) {
+                        const diffMs = ts - prevTs;
+                        const diffText = `+${formatShortDuration(diffMs)}`;
+
+                        if (diffMs >= IDEAL_GOAL_MS) {
+                            // Złoty tag >= 180m
+                            badge.className = 'text-xs font-semibold tabular-nums px-2.5 py-1 rounded-full bg-ios-gold/15 text-ios-gold border border-ios-gold/30';
+                        } else if (diffMs >= MIN_GOAL_MS) {
+                            // Zielony tag 60-179m
+                            badge.className = 'text-xs font-semibold tabular-nums px-2.5 py-1 rounded-full bg-ios-green/15 text-ios-green border border-ios-green/25';
+                        } else {
+                            // Pomarańczowy/czerwony tag < 60m
+                            badge.className = 'text-xs font-semibold tabular-nums px-2.5 py-1 rounded-full bg-ios-red/15 text-ios-red border border-ios-red/25';
+                        }
+                        badge.textContent = diffText;
+                    } else {
+                        badge.className = 'text-xs text-ios-muted';
+                        badge.textContent = 'Pierwsza dzisiaj';
+                    }
+
+                    li.appendChild(badge);
+                    elHistoryList.appendChild(li);
+                }
+            }
+
+            // ===============================================================
+            // AKCJE UŻYTKOWNIKA
+            // ===============================================================
+            function recordDose() {
+                doses.push(Date.now());
+                saveDoses();
+                updateUI();
+
+                // Subtelna wibracja wizualna przycisku
+                elBtnLogDose.classList.remove('animate-confirm');
+                void elBtnLogDose.offsetWidth; // reset animacji
+                elBtnLogDose.classList.add('animate-confirm');
+
+                showToast('Zapisano dawkę — startujemy nowy licznik');
+            }
+
+            function handleLogDoseClick() {
+                const lastDose = doses.length > 0 ? doses[doses.length - 1] : null;
+                if (lastDose) {
+                    const elapsedMs = Math.max(0, Date.now() - lastDose);
+                    if (elapsedMs < MIN_GOAL_MS) {
+                        const elapsedMin = Math.floor(elapsedMs / 60000);
+                        const remainingMin = Math.max(1, Math.ceil((MIN_GOAL_MS - elapsedMs) / 60000));
+                        elEarlyModalMsg.textContent = `Minęło dopiero ${elapsedMin} min. Brakuje tylko ${remainingMin} min do pełnej godziny. Wytrzymasz jeszcze chwilę?`;
+                        openModal(elModalEarly);
+                        return;
+                    }
+                }
+                recordDose();
+            }
+
+            function handleUndo() {
+                if (doses.length === 0) return;
+                doses.pop();
+                saveDoses();
+                updateUI();
+                showToast('Cofnięto ostatnią dawkę');
+            }
+
+            // Modale
+            function openModal(el) {
+                el.classList.remove('hidden');
+                el.classList.add('flex');
+            }
+            function closeModal(el) {
+                el.classList.add('hidden');
+                el.classList.remove('flex');
+            }
+
+            // ===============================================================
+            // PODPIĘCIE ZDARZEŃ
+            // ===============================================================
+            elBtnLogDose.addEventListener('click', handleLogDoseClick);
+            elBtnUndoDose.addEventListener('click', handleUndo);
+
+            // Rozwijanie historii
+            elBtnToggleHistory.addEventListener('click', () => {
+                isHistoryOpen = !isHistoryOpen;
+                elHistoryPanel.classList.toggle('hidden', !isHistoryOpen);
+                elHistoryChevron.style.transform = isHistoryOpen ? 'rotate(180deg)' : 'rotate(0deg)';
+            });
+
+            // Modal wczesnej dawki
+            elBtnEarlyWait.addEventListener('click', () => {
+                closeModal(elModalEarly);
+                showToast('Brawo! Dasz radę wytrzymać 💪');
+            });
+            elBtnEarlyForce.addEventListener('click', () => {
+                closeModal(elModalEarly);
+                recordDose();
+            });
+            elModalEarly.addEventListener('click', (e) => {
+                if (e.target === elModalEarly) closeModal(elModalEarly);
+            });
+
+            // Modal czyszczenia danych
+            elBtnOpenClearModal.addEventListener('click', () => openModal(elModalClear));
+            elBtnClearCancel.addEventListener('click', () => closeModal(elModalClear));
+            elBtnClearConfirm.addEventListener('click', () => {
+                doses = [];
+                saveDoses();
+                updateUI();
+                closeModal(elModalClear);
+                showToast('Wyczyszczono wszystkie dane');
+            });
+            elModalClear.addEventListener('click', (e) => {
+                if (e.target === elModalClear) closeModal(elModalClear);
+            });
+
+            // ===============================================================
+            // START I SYNCHRONIZACJA PO UŚPIENIU iOS SAFARI
+            // ===============================================================
+            elProgressRing.style.strokeDasharray = String(RING_CIRCUMFERENCE);
+            loadDoses();
+            updateUI();
+
+            setInterval(updateUI, 1000);
+
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden) updateUI();
+            });
+            window.addEventListener('focus', updateUI);
+            window.addEventListener('pageshow', updateUI);
+        })();
+    </script>
+</body>
+</html>
